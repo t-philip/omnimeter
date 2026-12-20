@@ -294,7 +294,7 @@ class VattenfallTarievenoverzichtParser:
     Within each tariff the first (lowest-consumption) tier is used, matching
     the household-tier choice VattenfallTarievenbladParser makes.
 
-    Older notices (2023-2024) extract with every space dropped
+    Older notices extract with every space dropped
     ("Totaalvariabeleleveringskosten(0-170.000m3)"), so the patterns accept
     zero or more whitespace between words rather than one or more."""
 
