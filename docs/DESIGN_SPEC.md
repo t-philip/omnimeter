@@ -179,7 +179,7 @@ the cumulative-series glitch pass handles them.
 | `power_readings`, `gas_readings`, `water_readings`, `battery_readings` | `(time, granularity)` | Raw cumulative readings from every source |
 | `power_daily`, `gas_daily`, `water_daily`, `battery_daily` | `date` | Derived rollups — the only thing the dashboard reads |
 | `ingested_files` | filename | Content-hash ledger for idempotent import |
-| `rate_schedule`, `gas_rate_schedule` | period | Tariffs; `period_end = '9999-12-31'` means open-ended |
+| `rate_schedule`, `gas_rate_schedule` | period | Tariffs; `period_end = '9999-12-31'` means open-ended. `rate_schedule` also stores a separate sell (export) rate: equal to buy under net metering, and a tariff import keeps a previously set lower sell rather than resetting it to buy |
 | `pv_config`, `fiscal_year_config`, `feature_toggles` | singleton | Settings |
 | `occupancy_log` | interval | Manually logged headcount; entries may overlap |
 | `acknowledged_issues` | fingerprint | Dismissed data-quality findings |
