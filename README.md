@@ -584,7 +584,9 @@ names which one it recognized so you can see it isn't guessing. Ten formats are 
 today. Eight are downloadable documents, straight from each supplier's own website: three of
 Vattenfall's (the personal, retrospective **Tarievenspecificatie** your own account portal
 gives you, closed date ranges; the personal **Tarievenoverzicht** sent when your rates change,
-of which the new rate becomes an open-ended period from its effective date; and the public,
+of which the new rate becomes an open-ended period from its effective date (if it also
+announces feed-in terms from a later date, the period is split there and Sell becomes the
+feed-in compensation minus the per-kWh feed-in cost); and the public,
 open-ended **Tarievenblad**), and one public,
 open-ended Modelcontract tariff sheet each from **Greenchoice**, **Pure Energie**, **Innova
 Energie**, **Mega Energie**, and **Clean Energy**. Two — **Eneco** and **Budget Thuis** — are

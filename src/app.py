@@ -235,6 +235,26 @@ def _reconcile_open_ended_period(conn, table: str, new_start: str) -> None:
     conn.execute(f"UPDATE {table} SET period_end = ? WHERE id = ?", (shrunk_end, open_row["id"]))
 
 
+def _default_sell_ct(conn, start: str, buy_ct: float, existing=None) -> float:
+    """Export value for a parsed period whose source states none.
+
+    Net metering (sell = buy) is the default, but once a row has been set to a
+    different sell -- net metering ending, or a hand-entered value -- a later
+    upload must not silently reset it to the buy rate. So: keep the sell of the
+    row being updated, else of the latest earlier row, when that row's sell
+    differs from its buy; otherwise sell = buy."""
+    ref = existing
+    if ref is None:
+        ref = conn.execute(
+            "SELECT buy_ct_per_kwh, sell_ct_per_kwh FROM rate_schedule WHERE period_start < ? "
+            "ORDER BY period_start DESC LIMIT 1",
+            (start,),
+        ).fetchone()
+    if ref is not None and abs(ref["sell_ct_per_kwh"] - ref["buy_ct_per_kwh"]) > 1e-6:
+        return ref["sell_ct_per_kwh"]
+    return buy_ct
+
+
 def _apply_rate_periods(conn, parsed: dict, source: str) -> int:
     """Insert/update rate_schedule and gas_rate_schedule from a parsed
     {"power": [RatePeriod...], "gas": [RatePeriod...]} result -- shared by
@@ -245,14 +265,17 @@ def _apply_rate_periods(conn, parsed: dict, source: str) -> int:
 
     for p in parsed["power"]:
         existing = conn.execute(
-            "SELECT id FROM rate_schedule WHERE period_start = ? AND period_end = ?",
+            "SELECT id, buy_ct_per_kwh, sell_ct_per_kwh FROM rate_schedule WHERE period_start = ? AND period_end = ?",
             (p.period_start, p.period_end),
         ).fetchone()
-        buy_sell = p.rate * 100.0  # EUR/kWh -> ct/kWh; sell = buy (net metering, see rate_schedule notes)
+        buy_ct = p.rate * 100.0  # EUR/kWh -> ct/kWh
+        sell_ct = (
+            round(p.sell * 100.0, 6) if p.sell is not None else _default_sell_ct(conn, p.period_start, buy_ct, existing)
+        )
         if existing:
             conn.execute(
                 "UPDATE rate_schedule SET buy_ct_per_kwh = ?, sell_ct_per_kwh = ?, source = ? WHERE id = ?",
-                (buy_sell, buy_sell, source, existing["id"]),
+                (buy_ct, sell_ct, source, existing["id"]),
             )
         else:
             # Reconcile before the overlap check, same order as the
@@ -279,7 +302,7 @@ def _apply_rate_periods(conn, parsed: dict, source: str) -> int:
                 conn.execute(
                     "INSERT INTO rate_schedule (period_start, period_end, buy_ct_per_kwh, sell_ct_per_kwh, source) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (p.period_start, p.period_end, buy_sell, buy_sell, source),
+                    (p.period_start, p.period_end, buy_ct, sell_ct, source),
                 )
 
     for p in parsed["gas"]:

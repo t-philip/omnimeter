@@ -1100,3 +1100,51 @@ class TestSpacelessExtraction:
             ("1998-01-01", "1998-04-27", pytest.approx(0.28)),  # "tot" tier only
         ]
         assert [(p.period_start, p.rate) for p in result["gas"]] == [("1997-04-28", pytest.approx(1.83))]
+
+
+# Notice announcing feed-in terms from a later date than the notice itself
+# (end of net metering). Fictitious values and dates.
+FEEDIN_SPLIT_TEXT = (
+    VATTENFALL_TARIEVENOVERZICHT_TEXT
+    + """
+Terugleververgoeding en terugleverkosten vanaf 1-1-1999 per kWh
+Terugleververgoeding (btw-vrij tarief) € 0,100000
+Terugleverkosten € 0,050000
+"""
+)
+
+
+class TestTarievenoverzichtFeedIn:
+    def test_without_feed_in_lines_sell_is_left_to_the_importer(self):
+        result = VattenfallTarievenoverzichtParser().parse(VATTENFALL_TARIEVENOVERZICHT_TEXT)
+        assert [p.sell for p in result["power"]] == [None]
+
+    def test_later_feed_in_date_splits_the_power_period(self):
+        from src.db import OPEN_ENDED_SENTINEL
+
+        result = VattenfallTarievenoverzichtParser().parse(FEEDIN_SPLIT_TEXT)
+        before, after = result["power"]
+        assert (before.period_start, before.period_end, before.sell) == ("1998-11-01", "1998-12-31", None)
+        assert (after.period_start, after.period_end) == ("1999-01-01", OPEN_ENDED_SENTINEL)
+        # Buy rate is carried over; export value is compensation minus cost.
+        assert after.rate == before.rate == pytest.approx(0.25)
+        assert after.sell == pytest.approx(0.05)
+
+    def test_gas_is_not_split(self):
+        result = VattenfallTarievenoverzichtParser().parse(FEEDIN_SPLIT_TEXT)
+        assert len(result["gas"]) == 1
+        assert result["gas"][0].period_start == "1998-11-01"
+
+    def test_feed_in_date_on_or_before_the_notice_date_gives_one_period(self):
+        text = FEEDIN_SPLIT_TEXT.replace("vanaf 1-1-1999", "vanaf 1-11-1998")
+        result = VattenfallTarievenoverzichtParser().parse(text)
+        assert len(result["power"]) == 1
+        assert result["power"][0].period_start == "1998-11-01"
+        assert result["power"][0].sell == pytest.approx(0.05)
+
+    def test_feed_in_lines_without_spaces_between_words(self):
+        text = FEEDIN_SPLIT_TEXT.replace("Terugleververgoeding en terugleverkosten vanaf 1-1-1999 per kWh",
+                                         "Terugleververgoedingenterugleverkostenvanaf1-1-1999perkWh")
+        text = text.replace("Terugleververgoeding (btw-vrij tarief)", "Terugleververgoeding(btw-vrijtarief)")
+        result = VattenfallTarievenoverzichtParser().parse(text)
+        assert result["power"][1].sell == pytest.approx(0.05)

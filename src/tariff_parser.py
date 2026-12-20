@@ -33,7 +33,7 @@ import io
 import math
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol, runtime_checkable
 
 from . import db, localtime
@@ -57,6 +57,10 @@ class RatePeriod:
     period_start: str  # YYYY-MM-DD
     period_end: str  # YYYY-MM-DD
     rate: float  # EUR per kWh or per m3, all-in incl. BTW
+    # Power only: what one exported kWh is worth, EUR. None means the
+    # source says nothing about it and app._apply_rate_periods decides
+    # (net metering: sell = buy; see _default_sell_ct).
+    sell: float | None = None
 
 
 _PERIODE_RE = re.compile(
@@ -306,6 +310,15 @@ class VattenfallTarievenoverzichtParser:
         r"\s*\(\s*0\s*-\s*[\d.]+\s*kWh\)\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
         re.IGNORECASE,
     )
+    # Feed-in terms that start on a later date than the notice itself, e.g.
+    # the end of net metering. Compensation is VAT-free, the cost is incl. VAT
+    # like every other figure in the document.
+    _FEEDIN_RE = re.compile(
+        r"Terugleververgoeding\s*en\s*terugleverkosten\s*vanaf\s*(\d{1,2})-(\d{1,2})-(\d{4})\s*per\s*kWh"
+        r"\s*Terugleververgoeding\s*\(btw-vrij\s*tarief\)\s*€\s*([\d.,]+)"
+        r"\s*Terugleverkosten\s*€\s*([\d.,]+)",
+        re.IGNORECASE,
+    )
     _GAS_RE = re.compile(
         r"Totaal\s*variabele\s*leveringskosten\s*\(\s*0\s*-\s*[\d.]+\s*m(?:3|³)\)"
         r"\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
@@ -325,6 +338,29 @@ class VattenfallTarievenoverzichtParser:
             return None
         return f"{year}-{month:02d}-{int(day):02d}"
 
+    def _power_periods(self, text: str, start: str, power_rate: float | None) -> list[RatePeriod]:
+        """The new buy rate as an open-ended period from `start`. When the notice
+        also announces feed-in terms from a later date, the period is split there:
+        the buy rate is carried over unchanged (the notice states none for that
+        date, so a later notice replaces it) and the export value becomes
+        compensation minus feed-in cost."""
+        if power_rate is None:
+            return []
+        rate = round(power_rate, 6)
+        m = self._FEEDIN_RE.search(text)
+        if not m:
+            return [RatePeriod(start, db.OPEN_ENDED_SENTINEL, rate)]
+        dd, mm, yyyy, compensation, cost = m.groups()
+        feed_start = f"{yyyy}-{int(mm):02d}-{int(dd):02d}"
+        sell = round(_to_float(compensation) - _to_float(cost), 6)
+        if feed_start <= start:
+            return [RatePeriod(start, db.OPEN_ENDED_SENTINEL, rate, sell)]
+        day_before = (datetime.fromisoformat(feed_start) - timedelta(days=1)).date().isoformat()
+        return [
+            RatePeriod(start, day_before, rate),
+            RatePeriod(feed_start, db.OPEN_ENDED_SENTINEL, rate, sell),
+        ]
+
     def parse(self, text: str) -> dict:
         start = self._effective_date(text)
         if start is None:
@@ -334,7 +370,7 @@ class VattenfallTarievenoverzichtParser:
         for tier, _old, new in self._POWER_RE.findall(text):
             rates.setdefault(tier.lower(), _to_float(new))  # first tier only
         power_rate = _single_or_averaged_rate(rates)
-        power = [RatePeriod(start, db.OPEN_ENDED_SENTINEL, round(power_rate, 6))] if power_rate is not None else []
+        power = self._power_periods(text, start, power_rate)
 
         gas_m = self._GAS_RE.search(text)
         gas = [RatePeriod(start, db.OPEN_ENDED_SENTINEL, round(_to_float(gas_m.group(2)), 6))] if gas_m else []

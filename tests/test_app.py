@@ -2385,3 +2385,109 @@ class TestMeterCsvTemplate:
         error = resp.get_json()["error"]
         assert "omnimeter-" in error  # generic format offered
         assert "HomeWizard" in error  # legacy format still named
+
+
+class TestSellRateOnPdfImport:
+    """Net metering ends: an upload must not reset a decoupled sell rate to the
+    buy rate, and a source-stated sell rate must win. Fictitious dates."""
+
+    def _upload(self, client, monkeypatch, periods):
+        from src import tariff_parser
+
+        monkeypatch.setattr(
+            tariff_parser,
+            "parse_tariff_pdf",
+            lambda f: {"power": periods, "gas": [], "parser": "Vattenfall Tarievenoverzicht"},
+        )
+        data = {"file": (io.BytesIO(b"fake"), "tarieven.pdf")}
+        resp = client.post("/api/import/tariff-pdf", data=data, content_type="multipart/form-data")
+        assert resp.status_code == 200
+        return resp
+
+    def _conn(self):
+        from src import db
+
+        conn = db.get_connection()
+        db.init_db(conn)
+        return conn
+
+    def _seed(self, conn, start, end, buy, sell):
+        conn.execute(
+            "INSERT INTO rate_schedule (period_start, period_end, buy_ct_per_kwh, sell_ct_per_kwh, source) "
+            "VALUES (?, ?, ?, ?, 'seed')",
+            (start, end, buy, sell),
+        )
+        conn.commit()
+
+    def _rows(self, conn):
+        return [
+            (r["period_start"], r["period_end"], round(r["buy_ct_per_kwh"], 4), round(r["sell_ct_per_kwh"], 4))
+            for r in conn.execute("SELECT * FROM rate_schedule ORDER BY period_start")
+        ]
+
+    def test_sell_defaults_to_buy_under_net_metering(self, client, app, monkeypatch):
+        from src import db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._upload(client, monkeypatch, [RatePeriod("1998-01-01", db.OPEN_ENDED_SENTINEL, 0.28)])
+        assert self._rows(conn) == [("1998-01-01", db.OPEN_ENDED_SENTINEL, 28.0, 28.0)]
+
+    def test_source_stated_sell_wins(self, client, app, monkeypatch):
+        from src import db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._upload(client, monkeypatch, [RatePeriod("1999-01-01", db.OPEN_ENDED_SENTINEL, 0.28, 0.05)])
+        assert self._rows(conn) == [("1999-01-01", db.OPEN_ENDED_SENTINEL, 28.0, 5.0)]
+
+    def test_new_period_keeps_the_previous_rows_decoupled_sell(self, client, app, monkeypatch):
+        from src import db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._seed(conn, "1999-01-01", db.OPEN_ENDED_SENTINEL, 27.0, 5.0)
+        self._upload(client, monkeypatch, [RatePeriod("1999-05-01", db.OPEN_ENDED_SENTINEL, 0.30)])
+        assert self._rows(conn) == [
+            ("1999-01-01", "1999-04-30", 27.0, 5.0),
+            ("1999-05-01", db.OPEN_ENDED_SENTINEL, 30.0, 5.0),
+        ]
+
+    def test_reupload_of_same_period_preserves_a_decoupled_sell(self, client, app, monkeypatch):
+        from src import db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._seed(conn, "1999-01-01", db.OPEN_ENDED_SENTINEL, 27.0, 5.0)
+        self._upload(client, monkeypatch, [RatePeriod("1999-01-01", db.OPEN_ENDED_SENTINEL, 0.29)])
+        assert self._rows(conn) == [("1999-01-01", db.OPEN_ENDED_SENTINEL, 29.0, 5.0)]
+
+    def test_reupload_of_a_coupled_row_follows_the_new_buy_rate(self, client, app, monkeypatch):
+        from src import db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._seed(conn, "1998-01-01", db.OPEN_ENDED_SENTINEL, 24.0, 24.0)
+        self._upload(client, monkeypatch, [RatePeriod("1998-01-01", db.OPEN_ENDED_SENTINEL, 0.26)])
+        assert self._rows(conn) == [("1998-01-01", db.OPEN_ENDED_SENTINEL, 26.0, 26.0)]
+
+    def test_split_notice_end_to_end_values_exports_at_the_net_rate(self, client, app, monkeypatch):
+        from src import costs, db
+        from src.tariff_parser import RatePeriod
+
+        conn = self._conn()
+        self._upload(
+            client,
+            monkeypatch,
+            [
+                RatePeriod("1998-11-01", "1998-12-31", 0.25),
+                RatePeriod("1999-01-01", db.OPEN_ENDED_SENTINEL, 0.25, 0.05),
+            ],
+        )
+        for d in ("1998-12-31", "1999-01-01"):
+            conn.execute("INSERT INTO power_daily (date, import_kwh, export_kwh) VALUES (?, 10.0, 4.0)", (d,))
+        conn.commit()
+        days = {r["date"]: r for r in costs.daily_costs(conn, "1998-12-31", "1999-01-01")["days"]}
+        assert days["1998-12-31"]["power_cost_eur"] == pytest.approx(round(10 * 0.25 - 4 * 0.25, 2))  # net metering
+        assert days["1999-01-01"]["power_cost_eur"] == pytest.approx(round(10 * 0.25 - 4 * 0.05, 2))
+        assert not days["1999-01-01"]["stale"]

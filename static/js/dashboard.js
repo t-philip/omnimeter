@@ -4425,7 +4425,7 @@
     "settings-rate-power": {
       section: "Settings",
       title: "Electricity rate schedule",
-      text: "Buy is what you pay per kWh imported from the grid; Sell is what you're paid per kWh exported. With net metering (salderen) these are typically the same figure — that's what the badge above is noting. Source is a free-text note (e.g. which letter/document a period came from) purely for your own bookkeeping.",
+      text: "Buy is what you pay per kWh imported from the grid; Sell is what you're paid per kWh exported. With net metering (salderen) these are typically the same figure. When net metering ends, Sell becomes your feed-in compensation minus any per-kWh feed-in cost, so it is much lower than Buy. A tariff PDF that states feed-in terms sets it for you; otherwise an upload keeps the Sell value of the previous period instead of resetting it to Buy. Source is a free-text note (e.g. which letter/document a period came from) purely for your own bookkeeping.",
     },
     "settings-rate-gas": {
       section: "Settings",
