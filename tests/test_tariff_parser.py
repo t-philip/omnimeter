@@ -1060,3 +1060,43 @@ class TestParseTariffCsv:
         csv_text = "power,1998-01-01,1998-06-30,0.245\npower,1998-07-01,,not-a-number\n"
         with pytest.raises(TariffCsvError, match="line 2"):
             parse_tariff_csv(csv_text)
+
+
+# Older Vattenfall PDFs extract with every inter-word space dropped.
+# Fictitious values; only the shape is real.
+SPACELESS_OVERZICHT_TEXT = """
+Tarievenoverzicht per 1 mei 1998
+Variabelekostenperkwh Tarievent/m Tarievenvanaf
+Totaalvariabeleleveringskostennormaaltarief(0-2.900kWh) € 0,300000 € 0,270000
+Totaalvariabeleleveringskostennormaaltarief(10.000-50.000kWh) € 0,330000 € 0,290000
+Totaalvariabeleleveringskostendaltarief(0-2.900kWh) € 0,260000 € 0,270000
+Totaalvariabeleleveringskosten(0-1.000m3) € 1,440000 € 1,210000
+Totaalvariabeleleveringskosten(1.000-170.000m3) € 1,440000 € 1,210000
+"""
+
+SPACELESS_SPECIFICATIE_TEXT = """
+Periode28-04-1997t/m30-06-1997 BTW Excl.BTW BTW Excl.BTW
+TotaalStroomperkWh € 0,430000 € 0,350000 € 0,360000 € 0,300000
+Periode01-01-1998t/m27-04-1998verbruiktot2.900kWh BTW Excl.BTW BTW Excl.BTW
+TotaalStroomperkWh € 0,300000 € 0,250000 € 0,260000 € 0,220000
+Periode01-01-1998t/m27-04-1998verbruikboven2.900kWh BTW Excl.BTW BTW Excl.BTW
+TotaalStroomperkWh € 0,170000 € 0,140000 € 0,130000 € 0,110000
+Periode28-04-1997t/m30-06-1997 BTW Excl.BTW
+TotaalGasperm3 € 1,830000 € 1,510000
+"""
+
+
+class TestSpacelessExtraction:
+    def test_overzicht_without_spaces_between_words(self):
+        result = VattenfallTarievenoverzichtParser().parse(SPACELESS_OVERZICHT_TEXT)
+        assert result["power"][0].period_start == "1998-05-01"
+        assert result["power"][0].rate == pytest.approx(0.27)
+        assert result["gas"][0].rate == pytest.approx(1.21)
+
+    def test_specificatie_without_spaces_between_words(self):
+        result = detect_parser(SPACELESS_SPECIFICATIE_TEXT).parse(SPACELESS_SPECIFICATIE_TEXT)
+        assert [(p.period_start, p.period_end, p.rate) for p in result["power"]] == [
+            ("1997-04-28", "1997-06-30", pytest.approx(0.395)),
+            ("1998-01-01", "1998-04-27", pytest.approx(0.28)),  # "tot" tier only
+        ]
+        assert [(p.period_start, p.rate) for p in result["gas"]] == [("1997-04-28", pytest.approx(1.83))]

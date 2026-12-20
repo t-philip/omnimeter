@@ -60,20 +60,20 @@ class RatePeriod:
 
 
 _PERIODE_RE = re.compile(
-    r"Periode\s+(\d{2})-(\d{2})-(\d{4})\s+t/m\s+(\d{2})-(\d{2})-(\d{4})"
-    r"(?:\s+verbruik\s+(tot|boven)\s+[\d.,]+\s*(?:kWh|m3|m³|m³))?",
+    r"Periode\s*(\d{2})-(\d{2})-(\d{4})\s*t/m\s*(\d{2})-(\d{2})-(\d{4})"
+    r"(?:\s*verbruik\s*(tot|boven)\s*[\d.,]+\s*(?:kWh|m3|m³|m³))?",
     re.IGNORECASE,
 )
 
 _TOTAAL_STROOM_RE = re.compile(
-    r"Totaal\s+Stroom\s+per\s+kWh\s+"
-    r"€\s*([\d.,]+)\s+€\s*([\d.,]+)"
-    r"(?:\s+€\s*([\d.,]+)\s+€\s*([\d.,]+))?"
+    r"Totaal\s*Stroom\s*per\s*kWh\s*"
+    r"€\s*([\d.,]+)\s*€\s*([\d.,]+)"
+    r"(?:\s*€\s*([\d.,]+)\s*€\s*([\d.,]+))?"
 )
 
 _TOTAAL_GAS_RE = re.compile(
-    r"Totaal\s+Gas\s+per\s+m(?:3|³|³)\s+"
-    r"€\s*([\d.,]+)\s+€\s*([\d.,]+)"
+    r"Totaal\s*Gas\s*per\s*m(?:3|³|³)\s*"
+    r"€\s*([\d.,]+)\s*€\s*([\d.,]+)"
 )
 
 
@@ -292,18 +292,22 @@ class VattenfallTarievenoverzichtParser:
     guessing; the previous period is whatever is already in the schedule, and
     the open-ended insert closes it the day before, as for the Tarievenblad.
     Within each tariff the first (lowest-consumption) tier is used, matching
-    the household-tier choice VattenfallTarievenbladParser makes."""
+    the household-tier choice VattenfallTarievenbladParser makes.
+
+    Older notices (2023-2024) extract with every space dropped
+    ("Totaalvariabeleleveringskosten(0-170.000m3)"), so the patterns accept
+    zero or more whitespace between words rather than one or more."""
 
     name = "Vattenfall Tarievenoverzicht"
 
-    _DATE_RE = re.compile(r"Tarievenoverzicht\s+per\s+(\d{1,2})\s+(\w+)\s+(\d{4})", re.IGNORECASE)
+    _DATE_RE = re.compile(r"Tarievenoverzicht\s*per\s*(\d{1,2})\s*([a-z]+)\s*(\d{4})", re.IGNORECASE)
     _POWER_RE = re.compile(
-        r"Totaal\s+variabele\s+leveringskosten\s+(enkeltarief|normaaltarief|daltarief)"
+        r"Totaal\s*variabele\s*leveringskosten\s*(enkeltarief|normaaltarief|daltarief)"
         r"\s*\(\s*0\s*-\s*[\d.]+\s*kWh\)\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
         re.IGNORECASE,
     )
     _GAS_RE = re.compile(
-        r"Totaal\s+variabele\s+leveringskosten\s*\(\s*0\s*-\s*[\d.]+\s*m(?:3|³)\)"
+        r"Totaal\s*variabele\s*leveringskosten\s*\(\s*0\s*-\s*[\d.]+\s*m(?:3|³)\)"
         r"\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
         re.IGNORECASE,
     )
