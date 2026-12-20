@@ -56,7 +56,7 @@ why, and for how to read it in your own language anyway without any app changes.
   seasonal assumption; the Gas tab shows a heating-degree-day rail so cold
   spells and usage spikes are visibly linked.
 - **Tariff import, auto-detected** — upload a rate-sheet PDF and OmniMeter
-  recognizes the format itself (nine supplier formats today); no supplier
+  recognizes the format itself (ten supplier formats today); no supplier
   picker, no manual entry required. See "Settings" below.
 - **Bulk historical import** — CSV exports covering years of readings import
   in one file, not just going-forward data.
@@ -580,10 +580,12 @@ output counts as self-supplied only in proportion to how much of what charged it
 
 **Bulk rate import, under Import → Tariffs, instead of typing periods in one at a time.**
 Upload a PDF and OmniMeter auto-detects the format — no supplier picker, and the result
-names which one it recognized so you can see it isn't guessing. Nine formats are supported
-today. Seven are downloadable documents, straight from each supplier's own website: both of
+names which one it recognized so you can see it isn't guessing. Ten formats are supported
+today. Eight are downloadable documents, straight from each supplier's own website: three of
 Vattenfall's (the personal, retrospective **Tarievenspecificatie** your own account portal
-gives you, closed date ranges, and the public, open-ended **Tarievenblad**), and one public,
+gives you, closed date ranges; the personal **Tarievenoverzicht** sent when your rates change,
+of which the new rate becomes an open-ended period from its effective date; and the public,
+open-ended **Tarievenblad**), and one public,
 open-ended Modelcontract tariff sheet each from **Greenchoice**, **Pure Energie**, **Innova
 Energie**, **Mega Energie**, and **Clean Energy**. Two — **Eneco** and **Budget Thuis** — are
 live webpages rather than a document at all, so the input there is a PDF *you* create: open

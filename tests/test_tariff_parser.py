@@ -16,6 +16,7 @@ from src.tariff_parser import (
     TariffCsvError,
     VattenfallSpecificatieParser,
     VattenfallTarievenbladParser,
+    VattenfallTarievenoverzichtParser,
     detect_parser,
     parse_gas_periods,
     parse_power_periods,
@@ -59,6 +60,26 @@ Overheidsheffingen € 0,699622
 Totaal variabele leveringskosten (0 - 170.000 m3) € 1,387144
 Vaste kosten per dag per maand per jaar
 Vaste leveringskosten € 0,196915 € 5,99 € 71,87
+"""
+
+# Two-column rate-change notice: old ("t/m") figure first, new ("vanaf")
+# second. Fictitious values; the layout is what is under test.
+VATTENFALL_TARIEVENOVERZICHT_TEXT = """
+Tarievenoverzicht per 1 november 1998
+Uw tarieven voor stroom
+Variabele kosten per kWh Tarieven t/m Tarieven vanaf
+31 oktober 1998 1 november 1998
+Variabele leveringskosten normaaltarief € 0,100000 € 0,150000
+Energiebelasting € 0,110000 € 0,110000
+Totaal variabele leveringskosten normaaltarief (0 - 2.900 kWh) € 0,210000 € 0,260000
+Totaal variabele leveringskosten normaaltarief (2.900 - 10.000 kWh) € 0,210000 € 0,260000
+Totaal variabele leveringskosten normaaltarief (10.000 - 50.000 kWh) € 0,220000 € 0,280000
+Totaal variabele leveringskosten daltarief (0 - 2.900 kWh) € 0,210000 € 0,240000
+Totaal variabele leveringskosten daltarief (10.000 - 50.000 kWh) € 0,220000 € 0,290000
+Terugleververgoeding na saldering (btw-vrij tarief) € -0,100000 € -0,100000
+Uw tarieven voor gas
+Totaal variabele leveringskosten (0 - 1.000 m3) € 1,400000 € 1,600000
+Totaal variabele leveringskosten (1.000 - 170.000 m3) € 1,400000 € 1,600000
 """
 
 # Dal-only variant used to check the fallback path: no normaaltarief line at
@@ -382,6 +403,42 @@ class TestRegistry:
         assert detect_parser(INNOVA_TEXT).name == "Innova Energie Modelcontract"
         assert detect_parser(MEGA_TEXT).name == "Mega Energie Modelcontract"
         assert detect_parser(CLEAN_ENERGY_TEXT).name == "Clean Energy Modelcontract"
+
+
+
+class TestVattenfallTarievenoverzichtParser:
+    def test_detects_by_title(self):
+        assert VattenfallTarievenoverzichtParser().detect(VATTENFALL_TARIEVENOVERZICHT_TEXT) is True
+
+    def test_does_not_detect_other_vattenfall_documents(self):
+        parser = VattenfallTarievenoverzichtParser()
+        assert parser.detect(VATTENFALL_TARIEVENBLAD_TEXT) is False
+        assert parser.detect(POWER_TEXT_CURRENT) is False
+
+    def test_registry_routes_to_this_parser(self):
+        assert detect_parser(VATTENFALL_TARIEVENOVERZICHT_TEXT).name == "Vattenfall Tarievenoverzicht"
+
+    def test_new_column_is_open_ended_from_the_effective_date(self):
+        from src.db import OPEN_ENDED_SENTINEL
+
+        result = VattenfallTarievenoverzichtParser().parse(VATTENFALL_TARIEVENOVERZICHT_TEXT)
+        for key in ("power", "gas"):
+            assert len(result[key]) == 1
+            assert result[key][0].period_start == "1998-11-01"
+            assert result[key][0].period_end == OPEN_ENDED_SENTINEL
+
+    def test_power_averages_normaal_and_dal_new_column_first_tier_only(self):
+        # (0,26 + 0,24) / 2 -- not the old column, not the higher tiers.
+        result = VattenfallTarievenoverzichtParser().parse(VATTENFALL_TARIEVENOVERZICHT_TEXT)
+        assert result["power"][0].rate == pytest.approx(0.25)
+
+    def test_gas_takes_new_column_of_first_tier(self):
+        result = VattenfallTarievenoverzichtParser().parse(VATTENFALL_TARIEVENOVERZICHT_TEXT)
+        assert result["gas"][0].rate == pytest.approx(1.6)
+
+    def test_unknown_month_yields_nothing(self):
+        text = VATTENFALL_TARIEVENOVERZICHT_TEXT.replace("per 1 november", "per 1 foobar", 1)
+        assert VattenfallTarievenoverzichtParser().parse(text) == {"power": [], "gas": []}
 
 
 class TestVattenfallTarievenbladParser:

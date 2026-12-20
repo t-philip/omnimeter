@@ -280,6 +280,64 @@ class VattenfallTarievenbladParser:
         return {"power": power, "gas": gas}
 
 
+class VattenfallTarievenoverzichtParser:
+    """Vattenfall's personal "Tarievenoverzicht per D month YYYY" -- the
+    notice sent when rates change. Two-column layout: the rate valid up to
+    the day before the change ("Tarieven t/m") and the new rate ("Tarieven
+    vanaf"), so every "Totaal ..." line carries two EUR figures, old then new.
+
+    Only the new ("vanaf") column is extracted, as an open-ended period
+    starting on the effective date in the title. The old column has no start
+    date in this document, so it can't become a closed period without
+    guessing; the previous period is whatever is already in the schedule, and
+    the open-ended insert closes it the day before, as for the Tarievenblad.
+    Within each tariff the first (lowest-consumption) tier is used, matching
+    the household-tier choice VattenfallTarievenbladParser makes."""
+
+    name = "Vattenfall Tarievenoverzicht"
+
+    _DATE_RE = re.compile(r"Tarievenoverzicht\s+per\s+(\d{1,2})\s+(\w+)\s+(\d{4})", re.IGNORECASE)
+    _POWER_RE = re.compile(
+        r"Totaal\s+variabele\s+leveringskosten\s+(enkeltarief|normaaltarief|daltarief)"
+        r"\s*\(\s*0\s*-\s*[\d.]+\s*kWh\)\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
+        re.IGNORECASE,
+    )
+    _GAS_RE = re.compile(
+        r"Totaal\s+variabele\s+leveringskosten\s*\(\s*0\s*-\s*[\d.]+\s*m(?:3|³)\)"
+        r"\s*€\s*([\d.,]+)\s*€\s*([\d.,]+)",
+        re.IGNORECASE,
+    )
+
+    def detect(self, text: str) -> bool:
+        return bool(self._DATE_RE.search(text))
+
+    def _effective_date(self, text: str) -> str | None:
+        m = self._DATE_RE.search(text)
+        if not m:
+            return None
+        day, month_name, year = m.groups()
+        month = _DUTCH_MONTHS.get(month_name.lower())
+        if month is None:
+            return None
+        return f"{year}-{month:02d}-{int(day):02d}"
+
+    def parse(self, text: str) -> dict:
+        start = self._effective_date(text)
+        if start is None:
+            return {"power": [], "gas": []}
+
+        rates: dict[str, float] = {}
+        for tier, _old, new in self._POWER_RE.findall(text):
+            rates.setdefault(tier.lower(), _to_float(new))  # first tier only
+        power_rate = _single_or_averaged_rate(rates)
+        power = [RatePeriod(start, db.OPEN_ENDED_SENTINEL, round(power_rate, 6))] if power_rate is not None else []
+
+        gas_m = self._GAS_RE.search(text)
+        gas = [RatePeriod(start, db.OPEN_ENDED_SENTINEL, round(_to_float(gas_m.group(2)), 6))] if gas_m else []
+
+        return {"power": power, "gas": gas}
+
+
 class GreenchoiceModelcontractParser:
     """Greenchoice's public, prospective modelcontract tariff sheet --
     "Tarieven geldig per DD-MM-YYYY", numeric date (not spelled out like
@@ -672,6 +730,7 @@ class CleanEnergyModelcontractParser:
 REGISTRY: list[TariffParser] = [
     VattenfallSpecificatieParser(),
     VattenfallTarievenbladParser(),
+    VattenfallTarievenoverzichtParser(),
     GreenchoiceModelcontractParser(),
     EnecoModelcontractParser(),
     BudgetThuisModelcontractParser(),
